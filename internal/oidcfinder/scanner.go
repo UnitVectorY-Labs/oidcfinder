@@ -20,6 +20,7 @@ const oidcPath = "/.well-known/openid-configuration"
 const oauthPath = "/.well-known/oauth-authorization-server"
 
 type CrawlOptions struct {
+	UnattemptedOnly                                                     bool
 	Workers, Limit                                                      int
 	Interval, SiteInterval, Timeout, PositiveTTL, NegativeTTL, RetryTTL time.Duration
 }
@@ -209,6 +210,11 @@ func (s *Store) crawl(ctx context.Context, opt CrawlOptions, w io.Writer) error 
 	}
 	pacing.onBackoff = s.recordBackoff
 	start := time.Now().Unix()
+	query := `SELECT id,host,site FROM targets WHERE next_attempt<=?`
+	if opt.UnattemptedOnly {
+		query += ` AND attempts=0`
+	}
+	query += ` ORDER BY next_attempt,id LIMIT ?`
 	done, found := 0, 0
 	for {
 		limit := 256
@@ -218,7 +224,7 @@ func (s *Store) crawl(ctx context.Context, opt CrawlOptions, w io.Writer) error 
 				break
 			}
 		}
-		rows, e := s.db.Query(`SELECT id,host,site FROM targets WHERE next_attempt<=? ORDER BY next_attempt,id LIMIT ?`, start, limit)
+		rows, e := s.db.Query(query, start, limit)
 		if e != nil {
 			return e
 		}

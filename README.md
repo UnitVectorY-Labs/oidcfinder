@@ -45,12 +45,23 @@ Edit `prefixes.yaml` to change the search space. Multi-label prefixes such as `t
 | `--negative-ttl` | `720h` | Revisit negative results after 30 days |
 | `--retry-ttl` | `24h` | Retry network errors, HTTP 429, and server errors |
 | `--limit` | `0` | Maximum targets this invocation; zero drains all due targets |
+| `--unattempted-only` | `false` | Only due host targets with zero recorded attempts |
 | `--catalog-file` | unset | Local catalog override for controlled tests |
 | `--catalog-url` | official URL | Alternate remote catalog source |
 
 Pacing includes discovery, JWKS, and redirect requests. Subdomains share a site budget using the Public Suffix List. HTTP 429/503 `Retry-After` is honored up to 24 hours and extends retry dates for all queued targets at that site, including across restarts. Use one crawler/database for a workload: separate databases have separate rate budgets. A renewable database lease prevents concurrent crawls against the same database.
 
 Ctrl-C cancels network work. Completed targets are saved; rerun the command to resume. Each invocation visits only targets due when scanning begins, so it finishes even with short retry intervals. Run the same command periodically through cron or another scheduler for ongoing discovery.
+
+To finish an interrupted large crawl without revisiting any previously attempted host targets, use `--unattempted-only`:
+
+```sh
+./run.sh crawl --db data/crawler.db \
+  --domains data/cloudflare-radar_top-100000-domains_20260907-20260914.csv \
+  --prefixes prefixes.yaml --unattempted-only
+```
+
+This selects only due targets with zero recorded attempts, including targets queued by earlier imports. A target is a hostname (apex or configured prefix), so untested prefixes remain eligible even if another hostname at that domain was already scanned. Previously attempted targets are skipped regardless of result or expired retry dates; their retry dates and review decisions are preserved. Site backoff still applies, and `--limit` can bound the run. Repeat the same command to resume again. Omit the flag to restore normal scheduled recrawling. The official catalog is still refreshed before every crawl.
 
 ### What counts as a candidate?
 

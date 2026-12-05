@@ -606,3 +606,58 @@ func TestCLIInvalidDomainWarningsAreBounded(t *testing.T) {
 		t.Fatal(stderr.String())
 	}
 }
+
+func TestCrawlUnattemptedOnly(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	hosts := []string{"old.example.com", "new.example.com", "later.example.com"}
+	for _, host := range hosts {
+		_, _, e := s.importDomains(ctx, writeTestFile(t, host+"\n"), nil, nil)
+		check(t, e)
+		// Both discovery paths are known, so this test never needs the network.
+		_, e = s.db.Exec(`INSERT INTO catalog VALUES(?,?,?,?)`, host, "https://"+host+oidcPath, "https://"+host+oauthPath, "")
+		check(t, e)
+	}
+	_, e := s.db.Exec(`UPDATE targets SET attempts=3,last_attempt=1,next_attempt=1,result='transient',error='saved error' WHERE host=?`, hosts[0])
+	check(t, e)
+	future := time.Now().Add(time.Hour).Unix()
+	_, e = s.db.Exec(`UPDATE targets SET next_attempt=? WHERE host=?`, future, hosts[2])
+	check(t, e)
+	opt := options()
+	opt.UnattemptedOnly = true
+	var log bytes.Buffer
+	check(t, s.crawl(ctx, opt, &log))
+	if !strings.Contains(log.String(), "scanned=1") {
+		t.Fatal(log.String())
+	}
+	var attempts, last, next int64
+	var result, detail string
+	check(t, s.db.QueryRow(`SELECT attempts,last_attempt,next_attempt,result,error FROM targets WHERE host=?`, hosts[0]).Scan(&attempts, &last, &next, &result, &detail))
+	if attempts != 3 || last != 1 || next != 1 || result != "transient" || detail != "saved error" {
+		t.Fatal("previously attempted target changed")
+	}
+	check(t, s.db.QueryRow(`SELECT attempts,next_attempt FROM targets WHERE host=?`, hosts[2]).Scan(&attempts, &next))
+	if attempts != 0 || next != future {
+		t.Fatal("future target changed")
+	}
+	log.Reset()
+	check(t, s.crawl(ctx, opt, &log))
+	if !strings.Contains(log.String(), "scanned=0") {
+		t.Fatal(log.String())
+	}
+	// Removing the flag restores normal retry behavior for the expired target.
+	opt.UnattemptedOnly = false
+	log.Reset()
+	check(t, s.crawl(ctx, opt, &log))
+	if !strings.Contains(log.String(), "scanned=1") {
+		t.Fatal(log.String())
+	}
+}
+
+func TestUnattemptedOnlyCLI(t *testing.T) {
+	var stdout bytes.Buffer
+	check(t, Run([]string{"crawl", "--unattempted-only", "--domains", writeTestFile(t, "example.com\n"), "--prefixes", writeTestFile(t, "prefixes: []\n"), "--catalog-file", writeTestFile(t, "services:\n  - id: example\n    jwks_uri: https://example.com/keys\n    openid-configuration: https://example.com/.well-known/openid-configuration\n    oauth-authorization-server: https://example.com/.well-known/oauth-authorization-server\n"), "--db", filepath.Join(t.TempDir(), "crawl.db")}, &stdout, io.Discard))
+	if !strings.Contains(stdout.String(), "scanned=1") {
+		t.Fatal(stdout.String())
+	}
+}

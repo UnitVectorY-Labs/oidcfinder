@@ -50,6 +50,7 @@ func Run(args []string, stdout, stderr io.Writer) error {
 		fs.StringVar(&remoteCatalog, "catalog-url", catalogURL, "Catalog URL, fetched before every crawl")
 		fs.IntVar(&opt.Workers, "workers", 4, "Concurrent target workers (1–32)")
 		fs.IntVar(&opt.Limit, "limit", 0, "Maximum due targets this run; 0 drains the queue")
+		fs.BoolVar(&opt.UnattemptedOnly, "unattempted-only", false, "Only crawl due host targets with no recorded attempts")
 		fs.DurationVar(&opt.Interval, "interval", 500*time.Millisecond, "Minimum time between all HTTP requests")
 		fs.DurationVar(&opt.SiteInterval, "site-interval", 2*time.Second, "Minimum time between requests to the same registrable domain")
 		fs.DurationVar(&opt.Timeout, "timeout", 15*time.Second, "HTTP request timeout after pacing")
